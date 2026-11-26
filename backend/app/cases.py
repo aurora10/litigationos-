@@ -1,5 +1,6 @@
 """Case management (D03): CRUD + parties, soft-archive, audit on every mutation."""
 import os
+from typing import Literal
 from uuid import UUID
 
 import psycopg
@@ -118,7 +119,7 @@ def archive_case(case_id: UUID, user_id: str = Depends(current_user_id)):
 
 class PartyIn(BaseModel):
     name: str
-    role: str
+    role: Literal["PLAINTIFF", "DEFENDANT", "LANDLORD", "TENANT", "LAWYER", "COURT", "WITNESS", "OTHER"] = "OTHER"
     email: str | None = None
     phone: str | None = None
 

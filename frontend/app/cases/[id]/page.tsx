@@ -1,122 +1,266 @@
 "use client";
-import { useState } from "react";
 
-const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import Shell from "@/components/Shell";
+import AgentPanel from "@/components/panels/AgentPanel";
+import CaseFilePanel from "@/components/panels/CaseFilePanel";
+import DocumentsPanel from "@/components/panels/DocumentsPanel";
+import LettersPanel from "@/components/panels/LettersPanel";
+import {
+  api,
+  type Deadline,
+  type DocumentItem,
+  type DraftItem,
+  type Issue,
+  type LegalCase,
+  type Party,
+  type TimelineEvent,
+} from "@/lib/api";
+import { dueLabel, formatDate } from "@/lib/format";
+import { Button, EmptyState, ErrorLine, MetaItem, StatusBadge, Tabs } from "@/components/ui";
+import {
+  ArrowLeft,
+  Calendar,
+  Clock,
+  FileText,
+  Folders,
+  Mail,
+  Scale,
+  Sparkles,
+  Users,
+} from "@/components/icons";
 
-export default function CasePage({ params }: { params: { id: string } }) {
+type TabId = "workspace" | "documents" | "letters" | "file";
+
+function settle<T>(result: PromiseSettledResult<T>, set: (v: T) => void) {
+  if (result.status === "fulfilled") set(result.value);
+}
+
+export default function CaseWorkspace({ params }: { params: { id: string } }) {
   const caseId = params.id;
-  const [brief, setBrief] = useState<any>(null);
-  const [messages, setMessages] = useState<{ role: string; text: string }[]>([]);
-  const [input, setInput] = useState("");
-  const [analysis, setAnalysis] = useState<any>(null);
-  const [drafts, setDrafts] = useState<any[]>([]);
-  const [docs, setDocs] = useState<any[]>([]);
+
+  const [caseData, setCaseData] = useState<LegalCase | null>(null);
+  const [docs, setDocs] = useState<DocumentItem[]>([]);
+  const [drafts, setDrafts] = useState<DraftItem[]>([]);
+  const [parties, setParties] = useState<Party[]>([]);
+  const [timeline, setTimeline] = useState<TimelineEvent[]>([]);
+  const [deadlines, setDeadlines] = useState<Deadline[]>([]);
+  const [issues, setIssues] = useState<Issue[]>([]);
+
+  const [tab, setTab] = useState<TabId>("workspace");
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [notFound, setNotFound] = useState(false);
 
-  const token = () => localStorage.getItem("access_token") ?? "";
-
-  async function upload(e: React.ChangeEvent<HTMLInputElement>) {
-    if (!e.target.files) return;
-    for (const f of Array.from(e.target.files)) {
-      const fd = new FormData(); fd.append("file", f);
-      const r = await fetch(`${API}/api/cases/${caseId}/documents`, {
-        method: "POST", headers: { Authorization: `Bearer ${token()}` }, body: fd,
-      });
-      if (!r.ok) setError(`upload ${f.name}: ${r.status}`);
+  const fetchAll = useCallback(async () => {
+    const results = await Promise.allSettled([
+      api<LegalCase>(`/api/cases/${caseId}`),
+      api<DocumentItem[]>(`/api/cases/${caseId}/documents`),
+      api<DraftItem[]>(`/api/cases/${caseId}/drafts`),
+      api<Party[]>(`/api/cases/${caseId}/parties`),
+      api<TimelineEvent[]>(`/api/cases/${caseId}/timeline`),
+      api<Deadline[]>(`/api/cases/${caseId}/deadlines`),
+      api<Issue[]>(`/api/cases/${caseId}/issues`),
+    ]);
+    const [c, d, dr, p, t, dl, i] = results;
+    if (c.status === "rejected") {
+      const err = c.reason as { status?: number; message?: string };
+      if (err?.status === 404) setNotFound(true);
+      else setError(err?.message ?? "Could not load this case.");
+      return;
     }
-    await loadDocs();
+    setCaseData(c.value);
+    settle(d, setDocs);
+    settle(dr, setDrafts);
+    settle(p, setParties);
+    settle(t, setTimeline);
+    settle(dl, setDeadlines);
+    settle(i, setIssues);
+  }, [caseId]);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const work = fetchAll();
+      await work;
+      if (alive) setLoading(false);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [fetchAll]);
+
+  const reload = useCallback(
+    async (part?: "docs" | "drafts" | "parties" | "timeline" | "deadlines" | "issues") => {
+      if (!part) {
+        await fetchAll();
+        return;
+      }
+      try {
+        switch (part) {
+          case "docs":
+            setDocs(await api<DocumentItem[]>(`/api/cases/${caseId}/documents`));
+            break;
+          case "drafts":
+            setDrafts(await api<DraftItem[]>(`/api/cases/${caseId}/drafts`));
+            break;
+          case "parties":
+            setParties(await api<Party[]>(`/api/cases/${caseId}/parties`));
+            break;
+          case "timeline":
+            setTimeline(await api<TimelineEvent[]>(`/api/cases/${caseId}/timeline`));
+            break;
+          case "deadlines":
+            setDeadlines(await api<Deadline[]>(`/api/cases/${caseId}/deadlines`));
+            break;
+          case "issues":
+            setIssues(await api<Issue[]>(`/api/cases/${caseId}/issues`));
+            break;
+        }
+      } catch {
+        /* the caller surfaces errors from the action that triggered the reload */
+      }
+    },
+    [caseId, fetchAll]
+  );
+
+  if (loading) {
+    return (
+      <Shell>
+        <div className="stack">
+          <div className="skeleton" style={{ width: 220, height: 14 }} />
+          <div className="skeleton" style={{ width: 380, height: 30 }} />
+          <div className="skeleton" style={{ width: 300, height: 14 }} />
+          <div className="skeleton" style={{ width: 340, height: 36, marginTop: 10 }} />
+          <div className="skeleton" style={{ height: 380, marginTop: 6, borderRadius: 16 }} />
+        </div>
+      </Shell>
+    );
   }
 
-  async function loadDocs() {
-    const r = await fetch(`${API}/api/cases/${caseId}/documents`, { headers: { Authorization: `Bearer ${token()}` } });
-    if (r.ok) setDocs(await r.json());
+  if (notFound) {
+    return (
+      <Shell>
+        <EmptyState
+          icon={<Folders size={20} />}
+          title="Case not found"
+          text="It may have been removed, or the link is wrong."
+          action={
+            <Link href="/">
+              <Button>
+                <ArrowLeft size={15} /> Back to cases
+              </Button>
+            </Link>
+          }
+        />
+      </Shell>
+    );
   }
 
-  async function send() {
-    const text = input.trim(); if (!text) return;
-    setMessages(m => [...m, { role: "you", text }]); setInput("");
-    const r = await fetch(`${API}/api/agent/tasks`, {
-      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token()}` },
-      body: JSON.stringify({ case_id: caseId, instruction: text }),
-    });
-    const j = await r.json();
-    const t = await fetch(`${API}/api/agent/tasks/${j.id}`, { headers: { Authorization: `Bearer ${token()}` } });
-    const out = (await t.json()).output ?? "(no output)";
-    setMessages(m => [...m, { role: "agent", text: out }]);
+  if (!caseData) {
+    return (
+      <Shell>
+        <ErrorLine text={error || "Could not load this case."} />
+      </Shell>
+    );
   }
 
-  async function analyze() {
-    const r = await fetch(`${API}/api/agent/tasks`, {
-      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token()}` },
-      body: JSON.stringify({ case_id: caseId, instruction: "prepare lawyer meeting" }),
-    });
-    const j = await r.json();
-    const t = await fetch(`${API}/api/agent/tasks/${j.id}`, { headers: { Authorization: `Bearer ${token()}` } });
-    setAnalysis((await t.json()).output);
-  }
-
-  async function listDrafts() {
-    const r = await fetch(`${API}/api/cases/${caseId}/drafts`, { headers: { Authorization: `Bearer ${token()}` } });
-    if (r.ok) setDrafts(await r.json());
-  }
-
-  async function approve(draftId: string, approve: boolean) {
-    const to = prompt("Send to (email):", "advocaat@example.be")!;
-    const subject = prompt("Subject:", "Update dossier")!;
-    // find approval id
-    const sub = await fetch(`${API}/api/drafts/${draftId}/submit?to=${encodeURIComponent(to)}&subject=${encodeURIComponent(subject)}`, {
-      method: "POST", headers: { Authorization: `Bearer ${token()}` },
-    });
-    if (!sub.ok) { setError("submit failed"); return; }
-    const { approval_id } = await sub.json();
-    const r = await fetch(`${API}/api/approvals/${approval_id}/${approve ? "approve" : "reject"}`, {
-      method: "POST", headers: { Authorization: `Bearer ${token()}` },
-    });
-    if (r.ok) listDrafts();
-  }
+  const draftCount = drafts.filter((d) => d.status === "DRAFT" || d.status === "REVIEW").length;
+  const openDeadlines = deadlines.filter((d) => d.status === "PROPOSED" || d.status === "APPROVED").length;
+  const nextDeadline = deadlines.find((d) => d.status === "PROPOSED" || d.status === "APPROVED");
+  const pendingDocs = docs.filter((d) => d.processing_status !== "READY" && d.processing_status !== "FAILED").length;
 
   return (
-    <main style={{ fontFamily: "sans-serif", padding: "1.5rem", maxWidth: 1100, margin: "0 auto" }}>
-      <h1>Case</h1>
-      {error && <p style={{ color: "red" }}>{error}</p>}
+    <Shell>
+      <nav className="crumbs" aria-label="Breadcrumb">
+        <Link href="/">
+          <ArrowLeft size={14} /> Cases
+        </Link>
+        <span aria-hidden="true">/</span>
+        <span className="truncate" style={{ maxWidth: 320 }}>{caseData.title}</span>
+      </nav>
 
-      <section style={{ border: "1px solid #ccc", padding: "1rem", marginBottom: "1rem" }}>
-        <h2>1. Tell the agent what's going on</h2>
-        <textarea rows={3} value={input} onChange={e => setInput(e.target.value)}
-          placeholder="Describe the problem in plain language — e.g. 'Mijn verhuurder weigert de waarborg terug te betalen…'"
-          style={{ width: "100%" }} />
-        <button onClick={send} disabled={!input}>Ask</button>
-        <div style={{ marginTop: "1rem" }}>
-          {messages.map((m, i) => <p key={i} style={{ whiteSpace: "pre-wrap" }}><b>{m.role}:</b> {m.text}</p>)}
+      <header className="page-head">
+        <div className="page-head__main">
+          <h1 className="case-title">{caseData.title}</h1>
+          <div className="meta">
+            <MetaItem icon={<StatusBadge status={caseData.status} />}>{null}</MetaItem>
+            {caseData.court && (
+              <MetaItem icon={<Scale size={14} />}>{caseData.court}</MetaItem>
+            )}
+            {caseData.case_number && <MetaItem icon={<FileText size={14} />}>No. {caseData.case_number}</MetaItem>}
+            {caseData.jurisdiction && <MetaItem icon={<Folders size={14} />}>{caseData.jurisdiction}</MetaItem>}
+            <MetaItem icon={<Calendar size={14} />}>Opened {formatDate(caseData.created_at)}</MetaItem>
+            {nextDeadline && (
+              <MetaItem icon={<Clock size={14} />}>
+                Next deadline {dueLabel(nextDeadline.due_date).text.toLowerCase()}
+              </MetaItem>
+            )}
+          </div>
         </div>
-      </section>
+        <div className="page-actions">
+          <Button onClick={() => setTab("documents")}>
+            <FileText size={15} /> Documents
+            {docs.length > 0 && <span className="badge badge--outline">{docs.length}</span>}
+          </Button>
+          <Button variant="primary" onClick={() => setTab("workspace")}>
+            <Sparkles size={15} /> Ask the agent
+          </Button>
+        </div>
+      </header>
 
-      <section style={{ border: "1px solid #ccc", padding: "1rem", marginBottom: "1rem" }}>
-        <h2>2. Attach your evidence <button onClick={loadDocs}>refresh</button></h2>
-        <input type="file" multiple onChange={upload} />
-        <ul>{docs.map((d: any) => <li key={d.id}>{d.filename} — {d.processing_status}</li>)}</ul>
-      </section>
+      {error && (
+        <div style={{ marginBottom: 16 }}>
+          <ErrorLine text={error} />
+        </div>
+      )}
 
-      <section style={{ border: "1px solid #ccc", padding: "1rem", marginBottom: "1rem" }}>
-        <h2>3. Analysis
-        <button onClick={analyze}>Generate</button>
-        <button onClick={() => navigator.clipboard.writeText(analysis ?? "")}>Copy</button></h2>
-        <pre style={{ whiteSpace: "pre-wrap", background: "#f6f6f6", padding: "1rem" }}>{analysis ?? "(run Generate)"}</pre>
-      </section>
+      <div className="workspace-tabs">
+        <Tabs<TabId>
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { id: "workspace", label: "Workspace" },
+            { id: "documents", label: "Documents", count: pendingDocs > 0 ? pendingDocs : undefined },
+            { id: "letters", label: "Letters", count: draftCount || undefined },
+            { id: "file", label: "Case file", count: openDeadlines || undefined },
+          ]}
+        />
+      </div>
 
-      <section style={{ border: "1px solid #ccc", padding: "1rem" }}>
-        <h2>4. Letters to your lawyer <button onClick={listDrafts}>refresh</button></h2>
-        <ul>
-          {drafts.map((d: any) => (
-            <li key={d.id}>
-              <b>{d.kind}</b> — <i>{d.status}</i>
-              {d.status === "DRAFT" && <> <button onClick={() => approve(d.id, true)}>Approve</button> <button onClick={() => approve(d.id, false)}>Reject</button></>}
-              <details><summary>view</summary><pre style={{ whiteSpace: "pre-wrap" }}>{d.body}</pre></details>
-            </li>
-          ))}
-        </ul>
-        <p><small>Approve/reject under Inbox → Approvals in the API for now; button UI in the next iteration.</small></p>
-      </section>
-    </main>
+      {tab === "workspace" && <AgentPanel caseId={caseId} />}
+
+      {tab === "documents" && (
+        <DocumentsPanel caseId={caseId} docs={docs} onReload={() => reload("docs")} />
+      )}
+
+      {tab === "letters" && (
+        <LettersPanel caseId={caseId} drafts={drafts} onReload={() => reload("drafts")} />
+      )}
+
+      {tab === "file" && (
+        <CaseFilePanel
+          caseId={caseId}
+          parties={parties}
+          timeline={timeline}
+          deadlines={deadlines}
+          issues={issues}
+          reload={reload}
+        />
+      )}
+
+      <footer className="small muted row" style={{ marginTop: 28, gap: 14, flexWrap: "wrap" }}>
+        <span className="row" style={{ gap: 6 }}>
+          <Users size={14} /> {parties.length} part{parties.length === 1 ? "y" : "ies"}
+        </span>
+        <span className="row" style={{ gap: 6 }}>
+          <FileText size={14} /> {docs.length} document{docs.length === 1 ? "" : "s"}
+        </span>
+        <span className="row" style={{ gap: 6 }}>
+          <Mail size={14} /> {drafts.length} draft{drafts.length === 1 ? "" : "s"}
+        </span>
+      </footer>
+    </Shell>
   );
 }

@@ -132,18 +132,31 @@ reachable only from inside the Docker network.
 
 ## Using it
 
-What works today (backend verified through **D19**; the GUI is still being filled in):
+What works today (backend verified through **D19**; the GUI covers cases, documents, the
+agent, drafts and the case file):
 
-1. **Home** (<http://localhost:3000>) — log in, see your cases, create a case.
-2. **Case page** (`/cases/<id>`, click a case) — four steps:
-   1. *Tell the agent what's going on* — free text; the agent reads the case, issues,
-      deadlines and evidence, then answers (needs an LLM key, see below).
-   2. *Attach your evidence* — upload PDFs or scans/photos; the worker OCRs them in the
-      background (`processing_status` goes `READY` within seconds).
-   3. *Analysis* — "Generate" runs a lawyer-meeting brief.
-   4. *Letters to your lawyer* — draft list with **Approve / Reject** (approval is required
-      before anything is sent).
-3. **Logs** (<http://localhost:3000/logs>) — the central structured log, filterable by level.
+1. **Sign in** (<http://localhost:3000>) — the dark sign-in panel leads to the workspace.
+2. **Cases** (home) — stat cards (total, open, inbox to review, next deadline), search,
+   status filters and a **New case** form (title, court, case number, jurisdiction, what
+   happened).
+3. **Case page** (`/cases/<id>`) — one case, four tabs:
+   - **Workspace** — ask the agent anything; it reads this case's documents, issues and
+     deadlines first. On the right, generate a *lawyer-meeting brief* (copyable) from the
+     same case data. Needs an LLM key, see below.
+   - **Documents** — drag & drop PDFs or photos; the worker OCRs them in the background and
+     each row shows its status (`UPLOADED → PROCESSING → READY`).
+   - **Letters** — generate a draft, then **request approval**, **approve/reject**, and only
+     then **send**. Nothing leaves the system without that human decision.
+   - **Case file** — parties, timeline, deadlines (with due/overdue labels) and issues with
+     the missing-evidence hints the agent produced.
+4. **Activity log** (<http://localhost:3000/logs>) — the central structured log with level
+   filters, free-text search and auto-refresh.
+
+The sidebar shows whether the API is reachable, and on phones the navigation collapses into
+a menu. The UI is plain React + CSS (no extra dependency beyond Next/React): design tokens
+live in `frontend/app/globals.css`, screens in `frontend/app/`, shared components in
+`frontend/components/`.
+
 
 ### Try the API directly
 
@@ -284,7 +297,7 @@ litigationos/
 ├── Makefile                    # up / down / logs / psql / test
 ├── backend/                    # FastAPI app (auth, cases, documents, agent, approvals)
 ├── worker/                     # OCR worker (Tesseract, nld+fra+rus)
-├── frontend/                   # Next.js app (home, case workspace, logs)
+├── frontend/                   # Next.js app — app/ screens, components/, lib/, globals.css tokens
 ├── n8n/                        # importable email-ingestion workflow (JSON)
 ├── db/init.sql                 # Postgres extensions (uuid-ossp, vector, pg_trgm)
 ├── scripts/                    # verify_dNN.sh acceptance tests, backup/restore
